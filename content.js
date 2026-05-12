@@ -13,19 +13,11 @@ const isSpeechRecognitionSupported =
 let recognition = null;
 let isRecognizing = false;
 let isStoppingRecognition = false;
-let silenceTimer = null;
 let secondaryButtonMode = "stop";
 let generationObserver = null;
 let isAwaitingGeminiResponse = false;
 let sawGenerationStopIcon = false;
 let isTriggeringTts = false;
-
-function clearSilenceTimer() {
-  if (silenceTimer) {
-    clearTimeout(silenceTimer);
-    silenceTimer = null;
-  }
-}
 
 function getSecondaryActionButton() {
   return document.querySelector(`#${WIDGET_ID} .gvl-stop`);
@@ -74,6 +66,45 @@ function getVisibleTtsButton() {
   );
 }
 
+function triggerTtsFromOpenMenu() {
+  const ttsButton = getVisibleTtsButton();
+
+  if (!ttsButton) {
+    console.warn(
+      "[Gemini Voice Loop] More Options opened, but the Listen button was not found."
+    );
+    isTriggeringTts = false;
+    return;
+  }
+
+  ttsButton.click();
+  console.log("[Gemini Voice Loop] Triggered Gemini native TTS");
+  setSecondaryButtonMode("restart");
+  setWidgetState(true);
+  isTriggeringTts = false;
+}
+
+function waitForTtsButton(frameStartTime) {
+  const ttsButton = getVisibleTtsButton();
+
+  if (ttsButton) {
+    triggerTtsFromOpenMenu();
+    return;
+  }
+
+  if (performance.now() - frameStartTime > 800) {
+    console.warn(
+      "[Gemini Voice Loop] More Options opened, but the Listen button did not appear in time."
+    );
+    isTriggeringTts = false;
+    return;
+  }
+
+  window.requestAnimationFrame(() => {
+    waitForTtsButton(frameStartTime);
+  });
+}
+
 function handleGenerationStateChange() {
   if (!isAwaitingGeminiResponse) {
     return;
@@ -106,24 +137,9 @@ function handleGenerationStateChange() {
 
   latestMoreOptionsButton.click();
   console.log("[Gemini Voice Loop] Opened More Options on the latest message");
-
-  window.setTimeout(() => {
-    const ttsButton = getVisibleTtsButton();
-
-    if (!ttsButton) {
-      console.warn(
-        "[Gemini Voice Loop] More Options opened, but the Listen button was not found."
-      );
-      isTriggeringTts = false;
-      return;
-    }
-
-    ttsButton.click();
-    console.log("[Gemini Voice Loop] Triggered Gemini native TTS");
-    setSecondaryButtonMode("restart");
-    setWidgetState(true);
-    isTriggeringTts = false;
-  }, 150);
+  window.requestAnimationFrame(() => {
+    waitForTtsButton(performance.now());
+  });
 }
 
 function startGenerationObserver() {
@@ -142,38 +158,6 @@ function startGenerationObserver() {
     subtree: true,
     attributes: true,
   });
-}
-
-function handleSilenceTimeout() {
-  silenceTimer = null;
-
-  const sendButton = document.querySelector(GEMINI_SEND_BUTTON_SELECTOR);
-
-  if (sendButton && !sendButton.disabled) {
-    sendButton.click();
-    console.log("[Gemini Voice Loop] Silence timer reached, prompt sent");
-    isAwaitingGeminiResponse = true;
-    sawGenerationStopIcon = hasGenerationStopIcon();
-  } else {
-    console.warn(
-      "[Gemini Voice Loop] Silence timer reached, but send button was unavailable or disabled."
-    );
-  }
-
-  setWidgetState(false);
-
-  if (recognition && isRecognizing) {
-    isStoppingRecognition = true;
-    recognition.stop();
-    console.log("[Gemini Voice Loop] Speech recognition stopping after silence");
-  }
-}
-
-function resetSilenceTimer() {
-  clearSilenceTimer();
-  silenceTimer = setTimeout(() => {
-    handleSilenceTimeout();
-  }, 4200);
 }
 
 function placeCaretAtEnd(element) {
@@ -276,6 +260,31 @@ function injectTranscriptIntoPrompt(transcript) {
   return true;
 }
 
+function transcriptHasTriggerPhrase(transcript) {
+  return transcript.toLowerCase().includes("over to you");
+}
+
+function stripTriggerPhrase(transcript) {
+  return transcript.replace(/over to you/gi, "").replace(/\s+/g, " ").trim();
+}
+
+function sendGeminiPrompt() {
+  const sendButton = document.querySelector(GEMINI_SEND_BUTTON_SELECTOR);
+
+  if (sendButton && !sendButton.disabled) {
+    sendButton.click();
+    isAwaitingGeminiResponse = true;
+    sawGenerationStopIcon = hasGenerationStopIcon();
+    console.log("[Gemini Voice Loop] Trigger phrase detected, prompt sent");
+    return true;
+  }
+
+  console.warn(
+    "[Gemini Voice Loop] Trigger phrase detected, but send button was unavailable or disabled."
+  );
+  return false;
+}
+
 function createRecognition() {
   if (!isSpeechRecognitionSupported) {
     console.warn(
@@ -304,11 +313,27 @@ function createRecognition() {
 
       if (transcript) {
         console.log(`[GVL Captured Text]: ${transcript}`);
-        const didInject = injectTranscriptIntoPrompt(transcript);
+        const shouldSend = transcriptHasTriggerPhrase(transcript);
+        const finalTranscript = shouldSend
+          ? stripTriggerPhrase(transcript)
+          : transcript;
 
-        if (didInject) {
-          clearTimeout(silenceTimer);
-          resetSilenceTimer();
+        if (!finalTranscript) {
+          if (shouldSend) {
+            sendGeminiPrompt();
+            stopRecognition();
+            setWidgetState(false);
+          }
+
+          continue;
+        }
+
+        const didInject = injectTranscriptIntoPrompt(finalTranscript);
+
+        if (didInject && shouldSend) {
+          sendGeminiPrompt();
+          stopRecognition();
+          setWidgetState(false);
         }
       }
     }
@@ -318,7 +343,6 @@ function createRecognition() {
     console.error("[Gemini Voice Loop] Speech recognition error:", event.error);
 
     if (event.error === "not-allowed" || event.error === "audio-capture") {
-      clearSilenceTimer();
       setWidgetState(false);
     }
   };
@@ -328,7 +352,6 @@ function createRecognition() {
 
     isRecognizing = false;
     isStoppingRecognition = false;
-    clearSilenceTimer();
 
     console.log("[Gemini Voice Loop] Speech recognition ended");
 
@@ -369,11 +392,9 @@ function startRecognition() {
 
 function stopRecognition() {
   if (!recognition || !isRecognizing) {
-    clearSilenceTimer();
     return;
   }
 
-  clearSilenceTimer();
   isStoppingRecognition = true;
   setSecondaryButtonMode("stop");
 
