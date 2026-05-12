@@ -1,6 +1,111 @@
 const WIDGET_ID = "gvl-widget";
 
 let isExpanded = false;
+const SpeechRecognitionCtor = window.webkitSpeechRecognition;
+const isSpeechRecognitionSupported =
+  typeof SpeechRecognitionCtor === "function";
+
+let recognition = null;
+let isRecognizing = false;
+let isStoppingRecognition = false;
+
+function createRecognition() {
+  if (!isSpeechRecognitionSupported) {
+    console.warn(
+      "[Gemini Voice Loop] webkitSpeechRecognition is not supported in this browser."
+    );
+    return null;
+  }
+
+  if (recognition) {
+    return recognition;
+  }
+
+  recognition = new SpeechRecognitionCtor();
+  recognition.continuous = true;
+  recognition.interimResults = false;
+
+  recognition.onresult = (event) => {
+    for (let i = event.resultIndex; i < event.results.length; i += 1) {
+      const result = event.results[i];
+
+      if (!result.isFinal) {
+        continue;
+      }
+
+      const transcript = result[0]?.transcript?.trim();
+
+      if (transcript) {
+        console.log(`[GVL Captured Text]: ${transcript}`);
+      }
+    }
+  };
+
+  recognition.onerror = (event) => {
+    console.error("[Gemini Voice Loop] Speech recognition error:", event.error);
+
+    if (event.error === "not-allowed" || event.error === "audio-capture") {
+      setWidgetState(false);
+    }
+  };
+
+  recognition.onend = () => {
+    const wasManualStop = isStoppingRecognition;
+
+    isRecognizing = false;
+    isStoppingRecognition = false;
+
+    console.log("[Gemini Voice Loop] Speech recognition ended");
+
+    if (wasManualStop || isExpanded) {
+      setWidgetState(false);
+    }
+  };
+
+  return recognition;
+}
+
+function startRecognition() {
+  const recognitionInstance = createRecognition();
+
+  if (!recognitionInstance) {
+    return false;
+  }
+
+  if (isRecognizing) {
+    return true;
+  }
+
+  try {
+    recognitionInstance.start();
+    isRecognizing = true;
+    isStoppingRecognition = false;
+    console.log("[Gemini Voice Loop] Speech recognition started");
+    return true;
+  } catch (error) {
+    console.error("[Gemini Voice Loop] Failed to start speech recognition:", error);
+    setWidgetState(false);
+    return false;
+  }
+}
+
+function stopRecognition() {
+  if (!recognition || !isRecognizing) {
+    return;
+  }
+
+  isStoppingRecognition = true;
+
+  try {
+    recognition.stop();
+    console.log("[Gemini Voice Loop] Speech recognition stopping");
+  } catch (error) {
+    console.error("[Gemini Voice Loop] Failed to stop speech recognition:", error);
+    isStoppingRecognition = false;
+    isRecognizing = false;
+    setWidgetState(false);
+  }
+}
 
 function setWidgetState(expanded) {
   const widget = document.getElementById(WIDGET_ID);
@@ -62,11 +167,22 @@ function createWidget() {
   const stopButton = widget.querySelector(".gvl-stop");
 
   toggleButton?.addEventListener("click", () => {
-    setWidgetState(!isExpanded);
+    if (isExpanded) {
+      stopRecognition();
+      setWidgetState(false);
+      return;
+    }
+
+    setWidgetState(true);
+
+    if (!startRecognition()) {
+      setWidgetState(false);
+    }
   });
 
   stopButton?.addEventListener("click", () => {
     console.log("[Gemini Voice Loop] Stop button clicked");
+    stopRecognition();
     setWidgetState(false);
   });
 
