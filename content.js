@@ -1,5 +1,6 @@
 const WIDGET_ID = "gvl-widget";
 const GEMINI_PROMPT_SELECTOR = '.ql-editor[contenteditable="true"]';
+const GEMINI_SEND_BUTTON_SELECTOR = 'button[aria-label="Send message"]';
 
 let isExpanded = false;
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
@@ -9,6 +10,44 @@ const isSpeechRecognitionSupported =
 let recognition = null;
 let isRecognizing = false;
 let isStoppingRecognition = false;
+let silenceTimer = null;
+
+function clearSilenceTimer() {
+  if (silenceTimer) {
+    clearTimeout(silenceTimer);
+    silenceTimer = null;
+  }
+}
+
+function handleSilenceTimeout() {
+  silenceTimer = null;
+
+  const sendButton = document.querySelector(GEMINI_SEND_BUTTON_SELECTOR);
+
+  if (sendButton && !sendButton.disabled) {
+    sendButton.click();
+    console.log("[Gemini Voice Loop] Silence timer reached, prompt sent");
+  } else {
+    console.warn(
+      "[Gemini Voice Loop] Silence timer reached, but send button was unavailable or disabled."
+    );
+  }
+
+  setWidgetState(false);
+
+  if (recognition && isRecognizing) {
+    isStoppingRecognition = true;
+    recognition.stop();
+    console.log("[Gemini Voice Loop] Speech recognition stopping after silence");
+  }
+}
+
+function resetSilenceTimer() {
+  clearSilenceTimer();
+  silenceTimer = setTimeout(() => {
+    handleSilenceTimeout();
+  }, 4200);
+}
 
 function placeCaretAtEnd(element) {
   const selection = window.getSelection();
@@ -138,7 +177,12 @@ function createRecognition() {
 
       if (transcript) {
         console.log(`[GVL Captured Text]: ${transcript}`);
-        injectTranscriptIntoPrompt(transcript);
+        const didInject = injectTranscriptIntoPrompt(transcript);
+
+        if (didInject) {
+          clearTimeout(silenceTimer);
+          resetSilenceTimer();
+        }
       }
     }
   };
@@ -147,6 +191,7 @@ function createRecognition() {
     console.error("[Gemini Voice Loop] Speech recognition error:", event.error);
 
     if (event.error === "not-allowed" || event.error === "audio-capture") {
+      clearSilenceTimer();
       setWidgetState(false);
     }
   };
@@ -156,6 +201,7 @@ function createRecognition() {
 
     isRecognizing = false;
     isStoppingRecognition = false;
+    clearSilenceTimer();
 
     console.log("[Gemini Voice Loop] Speech recognition ended");
 
@@ -193,9 +239,11 @@ function startRecognition() {
 
 function stopRecognition() {
   if (!recognition || !isRecognizing) {
+    clearSilenceTimer();
     return;
   }
 
+  clearSilenceTimer();
   isStoppingRecognition = true;
 
   try {
@@ -284,6 +332,7 @@ function createWidget() {
 
   stopButton?.addEventListener("click", () => {
     console.log("[Gemini Voice Loop] Stop button clicked");
+    clearSilenceTimer();
     stopRecognition();
     setWidgetState(false);
   });
