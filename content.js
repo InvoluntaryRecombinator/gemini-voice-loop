@@ -1,4 +1,5 @@
 const WIDGET_ID = "gvl-widget";
+const GEMINI_PROMPT_SELECTOR = '.ql-editor[contenteditable="true"]';
 
 let isExpanded = false;
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
@@ -8,6 +9,106 @@ const isSpeechRecognitionSupported =
 let recognition = null;
 let isRecognizing = false;
 let isStoppingRecognition = false;
+
+function placeCaretAtEnd(element) {
+  const selection = window.getSelection();
+
+  if (!selection) {
+    return false;
+  }
+
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
+function insertTextAtCursor(element, text) {
+  if (!placeCaretAtEnd(element)) {
+    return false;
+  }
+
+  try {
+    const inserted = document.execCommand("insertText", false, text);
+
+    if (inserted) {
+      return true;
+    }
+  } catch (error) {
+    console.warn("[Gemini Voice Loop] execCommand insertText failed:", error);
+  }
+
+  const selection = window.getSelection();
+
+  if (!selection || selection.rangeCount === 0) {
+    return false;
+  }
+
+  const range = selection.getRangeAt(0);
+  range.deleteContents();
+
+  const textNode = document.createTextNode(text);
+  range.insertNode(textNode);
+  range.setStartAfter(textNode);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  return true;
+}
+
+function injectTranscriptIntoPrompt(transcript) {
+  const promptInput = document.querySelector(GEMINI_PROMPT_SELECTOR);
+
+  if (!promptInput) {
+    console.warn("[Gemini Voice Loop] Gemini prompt input not found.");
+    return false;
+  }
+
+  const existingText = promptInput.innerText || "";
+  const needsLeadingSpace =
+    existingText.trim().length > 0 && !/\s$/.test(existingText);
+  const textToInsert = `${needsLeadingSpace ? " " : ""}${transcript}`;
+
+  promptInput.focus();
+
+  promptInput.dispatchEvent(
+    new InputEvent("beforeinput", {
+      bubbles: true,
+      cancelable: true,
+      inputType: "insertText",
+      data: textToInsert,
+    })
+  );
+
+  const didInsert = insertTextAtCursor(promptInput, textToInsert);
+
+  if (!didInsert) {
+    console.warn("[Gemini Voice Loop] Failed to inject transcript into prompt.");
+    return false;
+  }
+
+  promptInput.dispatchEvent(
+    new InputEvent("input", {
+      bubbles: true,
+      inputType: "insertText",
+      data: textToInsert,
+    })
+  );
+
+  promptInput.dispatchEvent(new Event("change", { bubbles: true }));
+  promptInput.dispatchEvent(
+    new KeyboardEvent("keyup", {
+      bubbles: true,
+      key: " ",
+      code: "Space",
+    })
+  );
+
+  return true;
+}
 
 function createRecognition() {
   if (!isSpeechRecognitionSupported) {
@@ -37,6 +138,7 @@ function createRecognition() {
 
       if (transcript) {
         console.log(`[GVL Captured Text]: ${transcript}`);
+        injectTranscriptIntoPrompt(transcript);
       }
     }
   };
