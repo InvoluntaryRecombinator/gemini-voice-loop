@@ -1,6 +1,9 @@
 const WIDGET_ID = "gvl-widget";
 const GEMINI_PROMPT_SELECTOR = '.ql-editor[contenteditable="true"]';
 const GEMINI_SEND_BUTTON_SELECTOR = 'button[aria-label="Send message"]';
+const GEMINI_GENERATING_STOP_SELECTOR = 'mat-icon[data-mat-icon-name="stop"]';
+const GEMINI_MORE_OPTIONS_SELECTOR = 'button[data-test-id="more-menu-button"]';
+const GEMINI_TTS_BUTTON_SELECTOR = 'button[data-test-id="tts-button"]';
 
 let isExpanded = false;
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
@@ -11,12 +14,134 @@ let recognition = null;
 let isRecognizing = false;
 let isStoppingRecognition = false;
 let silenceTimer = null;
+let secondaryButtonMode = "stop";
+let generationObserver = null;
+let isAwaitingGeminiResponse = false;
+let sawGenerationStopIcon = false;
+let isTriggeringTts = false;
 
 function clearSilenceTimer() {
   if (silenceTimer) {
     clearTimeout(silenceTimer);
     silenceTimer = null;
   }
+}
+
+function getSecondaryActionButton() {
+  return document.querySelector(`#${WIDGET_ID} .gvl-stop`);
+}
+
+function setSecondaryButtonMode(mode) {
+  secondaryButtonMode = mode;
+
+  const secondaryButton = getSecondaryActionButton();
+
+  if (!secondaryButton) {
+    return;
+  }
+
+  if (mode === "restart") {
+    secondaryButton.textContent = "Restart Mic";
+    secondaryButton.setAttribute("aria-label", "Restart microphone");
+    return;
+  }
+
+  secondaryButton.textContent = "🛑 Stop";
+  secondaryButton.setAttribute("aria-label", "Stop microphone");
+}
+
+function hasGenerationStopIcon() {
+  return Boolean(document.querySelector(GEMINI_GENERATING_STOP_SELECTOR));
+}
+
+function getLatestMoreOptionsButton() {
+  const moreButtons = Array.from(
+    document.querySelectorAll(GEMINI_MORE_OPTIONS_SELECTOR)
+  );
+
+  return moreButtons.reverse().find((button) => {
+    return !button.disabled && button.isConnected && button.getClientRects().length > 0;
+  }) || null;
+}
+
+function getVisibleTtsButton() {
+  const ttsButtons = Array.from(document.querySelectorAll(GEMINI_TTS_BUTTON_SELECTOR));
+
+  return (
+    ttsButtons.find((button) => {
+      return !button.disabled && button.isConnected && button.getClientRects().length > 0;
+    }) || null
+  );
+}
+
+function handleGenerationStateChange() {
+  if (!isAwaitingGeminiResponse) {
+    return;
+  }
+
+  const generationStopVisible = hasGenerationStopIcon();
+
+  if (generationStopVisible) {
+    sawGenerationStopIcon = true;
+    return;
+  }
+
+  if (!sawGenerationStopIcon || isTriggeringTts) {
+    return;
+  }
+
+  isAwaitingGeminiResponse = false;
+  sawGenerationStopIcon = false;
+  isTriggeringTts = true;
+
+  const latestMoreOptionsButton = getLatestMoreOptionsButton();
+
+  if (!latestMoreOptionsButton) {
+    console.warn(
+      "[Gemini Voice Loop] Gemini response finished, but no More Options button was found for the latest message."
+    );
+    isTriggeringTts = false;
+    return;
+  }
+
+  latestMoreOptionsButton.click();
+  console.log("[Gemini Voice Loop] Opened More Options on the latest message");
+
+  window.setTimeout(() => {
+    const ttsButton = getVisibleTtsButton();
+
+    if (!ttsButton) {
+      console.warn(
+        "[Gemini Voice Loop] More Options opened, but the Listen button was not found."
+      );
+      isTriggeringTts = false;
+      return;
+    }
+
+    ttsButton.click();
+    console.log("[Gemini Voice Loop] Triggered Gemini native TTS");
+    setSecondaryButtonMode("restart");
+    setWidgetState(true);
+    isTriggeringTts = false;
+  }, 150);
+}
+
+function startGenerationObserver() {
+  if (generationObserver || !document.body) {
+    return;
+  }
+
+  sawGenerationStopIcon = hasGenerationStopIcon();
+
+  generationObserver = new MutationObserver(() => {
+    handleGenerationStateChange();
+  });
+
+  generationObserver.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+  });
 }
 
 function handleSilenceTimeout() {
@@ -27,6 +152,8 @@ function handleSilenceTimeout() {
   if (sendButton && !sendButton.disabled) {
     sendButton.click();
     console.log("[Gemini Voice Loop] Silence timer reached, prompt sent");
+    isAwaitingGeminiResponse = true;
+    sawGenerationStopIcon = hasGenerationStopIcon();
   } else {
     console.warn(
       "[Gemini Voice Loop] Silence timer reached, but send button was unavailable or disabled."
@@ -228,6 +355,9 @@ function startRecognition() {
     recognitionInstance.start();
     isRecognizing = true;
     isStoppingRecognition = false;
+    isAwaitingGeminiResponse = false;
+    sawGenerationStopIcon = false;
+    setSecondaryButtonMode("stop");
     console.log("[Gemini Voice Loop] Speech recognition started");
     return true;
   } catch (error) {
@@ -245,6 +375,7 @@ function stopRecognition() {
 
   clearSilenceTimer();
   isStoppingRecognition = true;
+  setSecondaryButtonMode("stop");
 
   try {
     recognition.stop();
@@ -331,12 +462,24 @@ function createWidget() {
   });
 
   stopButton?.addEventListener("click", () => {
+    if (secondaryButtonMode === "restart") {
+      console.log("[Gemini Voice Loop] Restart microphone clicked");
+      setWidgetState(true);
+
+      if (!startRecognition()) {
+        setWidgetState(false);
+      }
+
+      return;
+    }
+
     console.log("[Gemini Voice Loop] Stop button clicked");
     clearSilenceTimer();
     stopRecognition();
     setWidgetState(false);
   });
 
+  setSecondaryButtonMode("stop");
   return widget;
 }
 
@@ -363,8 +506,11 @@ function observePromptMount() {
     console.log("[Gemini Voice Loop] Widget mounted");
   }
 
+  startGenerationObserver();
+
   const observer = new MutationObserver(() => {
     mountWidget();
+    startGenerationObserver();
   });
 
   observer.observe(document.body, {
