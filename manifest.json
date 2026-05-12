@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Voice Loop",
+  "version": "0.1.0",
+  "description": "Injects a voice-loop UI into Google Gemini.",
+  "host_permissions": [
+    "*://gemini.google.com/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "*://gemini.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "style.css"
+      ]
+    }
+  ]
+}

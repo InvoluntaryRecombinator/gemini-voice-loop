@@ -1,0 +1,34 @@
+# DOM TARGETS FOR GEMINI VOICE LOOP EXTENSION
+Note for AI: Google Gemini uses Angular/Material UI with obfuscated CSS classes. Do NOT target by class name. Use the static data attributes or aria-labels provided below.
+
+## 1. The Input Text Box
+Description: This is a contenteditable rich-text div (Quill.js wrapper), not a standard textarea. The script must target this to inject the dictated voice text and dispatch input events so the Angular framework registers the change.
+HTML Context:
+<div class="ql-editor textarea new-input-ui ql-blank" data-gramm="false" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Enter a prompt for Gemini" data-placeholder="Ask Gemini">
+  <p><br></p>
+</div>
+
+## 2. The Send Button
+Description: This is the button clicked to submit the prompt. Note that the button itself might be disabled until text is registered in the input box above.
+HTML Context:
+<mat-icon role="img" class="mat-icon notranslate send-button-icon icon-filled" aria-hidden="true" data-mat-icon-type="font" data-mat-icon-name="send" fonticon="send"></mat-icon>
+
+## 3. The Stop (Generating) Button
+Description: This icon appears while Gemini is actively generating a response. A MutationObserver should watch the DOM for this specific icon to DISAPPEAR, which signals that the response is complete and the TTS can begin.
+HTML Context:
+<mat-icon role="img" fonticon="stop" class="mat-icon notranslate icon-filled" aria-hidden="true" data-mat-icon-type="font" data-mat-icon-name="stop"></mat-icon>
+
+## 4. The "More Options" Menu Button (Step 1 of TTS)
+Description: Because the "Listen" button exists in a Virtual DOM menu, the script must first click this three-dot menu button on the newest response to force the menu to render.
+HTML Context:
+<button aria-label="Show more options" mattooltip="More" tabindex="0" data-test-id="more-menu-button" class="mdc-button mat-mdc-button-base" aria-describedby="cdk-describedby-message-ng-1-173">
+  <mat-icon role="img" fonticon="more_vert" aria-hidden="true" data-mat-icon-type="font" data-mat-icon-name="more_vert"></mat-icon>
+</button>
+
+## 5. The Listen Button (Step 2 of TTS)
+Description: Once the "More Options" menu is opened, this button appears in the DOM. The script must click this to trigger Gemini's native text-to-speech.
+HTML Context:
+<button mat-menu-item="" tabindex="0" aria-labelledby="tts-label" data-test-id="tts-button" class="mat-mdc-menu-item" role="menuitem">
+  <mat-icon role="img" fonticon="volume_up" aria-hidden="true" data-mat-icon-type="font" data-mat-icon-name="volume_up"></mat-icon>
+  <span class="mat-mdc-menu-item-text"><span id="tts-label">Listen</span></span>
+</button>
