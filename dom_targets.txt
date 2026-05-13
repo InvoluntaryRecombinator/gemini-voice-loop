@@ -32,3 +32,5 @@ HTML Context:
   <mat-icon role="img" fonticon="volume_up" aria-hidden="true" data-mat-icon-type="font" data-mat-icon-name="volume_up"></mat-icon>
   <span class="mat-mdc-menu-item-text"><span id="tts-label">Listen</span></span>
 </button>
+
+##. The Pause Button
