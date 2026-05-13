@@ -9,6 +9,7 @@ const GEMINI_TTS_PAUSE_SELECTOR = 'button[aria-label="Pause"], [aria-label*="Pau
 let isExpanded = false;
 let customTriggerPhrase = "over to you";
 let customClearPhrase = "scratch that"; // Default deletion phrase
+let customInterruptPhrase = "stop talking"; // Default interruption phrase
 
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
 const isSpeechRecognitionSupported = typeof SpeechRecognitionCtor === "function";
@@ -240,6 +241,8 @@ function triggerListenFlow() {
 function finalizeTtsAndWatch() {
   setSecondaryButtonMode("restart");
   setWidgetState(true);
+
+  startRecognition();
   
   setTimeout(() => {
     console.log("[GVL] Watching for audio to end...");
@@ -281,15 +284,25 @@ function createRecognition() {
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
       if (!event.results[i].isFinal) continue;
 
-      const transcript = event.results[i][0]?.transcript?.trim();
+      const transcript = event.results[i][0]?.transcript?.trim().toLowerCase();
       if (transcript) {
-        silenceRetries = 0; 
-        
+        silenceRetries = 0;
         console.log(`[GVL Captured Text]: ${transcript}`);
-        
-        // --- DELETION PHRASE INTERCEPT ---
+
+        // --- INTERRUPT LOGIC ---
+        // If we are currently waiting for or playing audio, look ONLY for the interrupt phrase
+        const isCurrentlySpeaking = document.querySelector(GEMINI_TTS_PAUSE_SELECTOR);
+        if (isCurrentlySpeaking && transcript.includes(customInterruptPhrase.toLowerCase())) {
+          console.log("[GVL] Interrupt phrase detected. Stopping playback.");
+          isCurrentlySpeaking.click(); // Click the native pause button
+          stopRecognition();
+          setTimeout(() => { setWidgetState(true); startRecognition(); }, 500);
+          return;
+        }
+
+        // --- NORMAL LOGIC (Only runs if not interrupted) ---
         const normalizedClear = customClearPhrase.trim().toLowerCase();
-        if (normalizedClear && transcript.toLowerCase().includes(normalizedClear)) {
+        if (normalizedClear && transcript.includes(normalizedClear)) {
           clearGeminiPrompt();
           continue; 
         }
