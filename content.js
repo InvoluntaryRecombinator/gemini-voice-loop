@@ -374,8 +374,13 @@ function createWidget() {
         <button type="button" class="gvl-settings-toggle">⚙️</button>
       </div>
       <div class="gvl-settings-panel" aria-hidden="true">
-        <input type="text" class="gvl-settings-input" value="${customTriggerPhrase}" />
-        <button type="button" class="gvl-settings-save">Save</button>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 4px;">
+          <label for="gvl-phrase-input" style="font-size: 13px; opacity: 0.85; font-family: inherit;">Custom Trigger Phrase</label>
+          <div style="display: flex; gap: 6px;">
+            <input id="gvl-phrase-input" type="text" class="gvl-settings-input" placeholder="e.g. over to you" value="${customTriggerPhrase}" style="flex-grow: 1;" />
+            <button type="button" class="gvl-settings-save">Save</button>
+          </div>
+        </div>
       </div>
     </div>
   `;
