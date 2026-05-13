@@ -8,6 +8,8 @@ const GEMINI_TTS_PAUSE_SELECTOR = 'button[aria-label="Pause"], [aria-label*="Pau
 
 let isExpanded = false;
 let customTriggerPhrase = "over to you";
+let customClearPhrase = "scratch that"; // Default deletion phrase
+
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
 const isSpeechRecognitionSupported = typeof SpeechRecognitionCtor === "function";
 
@@ -17,19 +19,21 @@ let isStoppingRecognition = false;
 let secondaryButtonMode = "stop";
 let isSettingsOpen = false;
 
-// Intervals
+// Intervals & Watchdog
 let generationInterval = null;
 let ttsInterval = null;
+let silenceRetries = 0;
+const MAX_SILENCE_RETRIES = 8;
 
 // --- WIDGET & UI HELPERS ---
 function getSecondaryActionButton() { return document.querySelector(`#${WIDGET_ID} .gvl-stop`); }
 function getSettingsPanel() { return document.querySelector(`#${WIDGET_ID} .gvl-settings-panel`); }
-function getSettingsInput() { return document.querySelector(`#${WIDGET_ID} .gvl-settings-input`); }
-function getSettingsSaveButton() { return document.querySelector(`#${WIDGET_ID} .gvl-settings-save`); }
 
-function updateSettingsInputValue() {
-  const settingsInput = getSettingsInput();
-  if (settingsInput) settingsInput.value = customTriggerPhrase;
+function updateSettingsInputValues() {
+  const triggerInput = document.querySelector(`#${WIDGET_ID} .gvl-trigger-input`);
+  const clearInput = document.querySelector(`#${WIDGET_ID} .gvl-clear-input`);
+  if (triggerInput) triggerInput.value = customTriggerPhrase;
+  if (clearInput) clearInput.value = customClearPhrase;
 }
 
 function setSettingsPanelState(open) {
@@ -43,21 +47,21 @@ function setSettingsPanelState(open) {
   settingsPanel.setAttribute("aria-hidden", String(!isSettingsOpen));
 
   if (isSettingsOpen) {
-    updateSettingsInputValue();
-    getSettingsInput()?.focus();
-    getSettingsInput()?.select();
+    updateSettingsInputValues();
   }
 }
 
-function loadCustomTriggerPhrase() {
+function loadSettings() {
   if (!chrome?.storage?.sync) return;
-  chrome.storage.sync.get(["gvlTriggerPhrase"], (result) => {
-    const savedPhrase = result?.gvlTriggerPhrase;
-    if (typeof savedPhrase === "string" && savedPhrase.trim()) {
-      customTriggerPhrase = savedPhrase.trim();
-      updateSettingsInputValue();
-      console.log("[GVL] Loaded saved trigger phrase");
+  chrome.storage.sync.get(["gvlTriggerPhrase", "gvlClearPhrase"], (result) => {
+    if (typeof result?.gvlTriggerPhrase === "string" && result.gvlTriggerPhrase.trim()) {
+      customTriggerPhrase = result.gvlTriggerPhrase.trim();
     }
+    if (typeof result?.gvlClearPhrase === "string" && result.gvlClearPhrase.trim()) {
+      customClearPhrase = result.gvlClearPhrase.trim();
+    }
+    updateSettingsInputValues();
+    console.log("[GVL] Loaded saved settings.");
   });
 }
 
@@ -127,6 +131,21 @@ function injectTranscriptIntoPrompt(transcript) {
   return true;
 }
 
+function clearGeminiPrompt() {
+  const promptInput = document.querySelector(GEMINI_PROMPT_SELECTOR);
+  if (!promptInput) return false;
+
+  promptInput.focus();
+  document.execCommand('selectAll', false, null);
+  document.execCommand('delete', false, null);
+  
+  promptInput.dispatchEvent(new Event("input", { bubbles: true }));
+  promptInput.dispatchEvent(new Event("change", { bubbles: true }));
+  
+  console.log("[GVL] Prompt cleared via voice command.");
+  return true;
+}
+
 function transcriptHasTriggerPhrase(transcript) {
   const normalizedPhrase = customTriggerPhrase.trim().toLowerCase();
   return normalizedPhrase ? transcript.toLowerCase().includes(normalizedPhrase) : false;
@@ -162,16 +181,13 @@ function startGenerationCheck() {
       clearInterval(generationInterval);
       generationInterval = null;
       console.log("[GVL] Generation complete.");
-      
-      // Wait 500ms before starting the UI clicks so the DOM settles
-      setTimeout(triggerListenFlow, 500);
+      setTimeout(triggerListenFlow, 200);
     }
   }, 500);
 }
 
 function triggerListenFlow() {
   const moreBtns = Array.from(document.querySelectorAll(GEMINI_MORE_OPTIONS_SELECTOR));
-  // Grab absolute newest menu button
   const latestMoreBtn = moreBtns.reverse().find(btn => !btn.disabled && btn.isConnected && btn.getClientRects().length > 0);
 
   if (!latestMoreBtn) {
@@ -183,7 +199,6 @@ function triggerListenFlow() {
   latestMoreBtn.click();
   console.log("[GVL] Clicked 3-dots menu.");
 
-  // Wait 500ms for menu to open, then click Listen
   setTimeout(() => {
     const ttsBtns = Array.from(document.querySelectorAll(GEMINI_TTS_BUTTON_SELECTOR));
     const latestTtsBtn = ttsBtns.reverse().find(btn => !btn.disabled && btn.isConnected && btn.getClientRects().length > 0);
@@ -197,7 +212,6 @@ function triggerListenFlow() {
     latestTtsBtn.click();
     console.log("[GVL] First Listen click sent. Verifying...");
 
-    // Wait 800ms to see if the Pause button appears (Verification Gap)
     setTimeout(() => {
       const pauseBtns = Array.from(document.querySelectorAll(GEMINI_TTS_PAUSE_SELECTOR));
       const isPlaying = pauseBtns.some(btn => btn && btn.isConnected && window.getComputedStyle(btn).display !== "none");
@@ -207,11 +221,8 @@ function triggerListenFlow() {
         finalizeTtsAndWatch();
       } else {
         console.log("[GVL] Click swallowed by UI. Executing second click...");
-        
-        // Menu usually closes on a swallowed click. Open it again.
         latestMoreBtn.click();
         
-        // Wait 500ms for menu to open again, then click Listen again
         setTimeout(() => {
           const retryTtsBtns = Array.from(document.querySelectorAll(GEMINI_TTS_BUTTON_SELECTOR));
           const retryTtsBtn = retryTtsBtns.reverse().find(btn => !btn.disabled && btn.isConnected && btn.getClientRects().length > 0);
@@ -220,17 +231,16 @@ function triggerListenFlow() {
           console.log("[GVL] Second Listen click sent.");
           
           finalizeTtsAndWatch();
-        }, 500);
+        }, 200);
       }
-    }, 800);
-  }, 500);
+    }, 400);
+  }, 200);
 }
 
 function finalizeTtsAndWatch() {
   setSecondaryButtonMode("restart");
   setWidgetState(true);
   
-  // Wait 3000ms (3 seconds) for audio server to load BEFORE we check if it's over
   setTimeout(() => {
     console.log("[GVL] Watching for audio to end...");
     if (ttsInterval) clearInterval(ttsInterval);
@@ -247,7 +257,7 @@ function finalizeTtsAndWatch() {
         setTimeout(() => {
           setWidgetState(true);
           startRecognition();
-        }, 1000); // Wait 1 second after audio ends before mic goes hot
+        }, 1000); 
       }
     }, 500);
   }, 3000);
@@ -257,10 +267,6 @@ function failsafeMicStart() {
   setWidgetState(true);
   startRecognition();
 }
-
-// --- WATCHDOG VARIABLES ---
-let silenceRetries = 0;
-const MAX_SILENCE_RETRIES = 5;
 
 // --- SPEECH ENGINE ---
 function createRecognition() {
@@ -277,10 +283,17 @@ function createRecognition() {
 
       const transcript = event.results[i][0]?.transcript?.trim();
       if (transcript) {
-        // Reset the watchdog because we heard actual speech
         silenceRetries = 0; 
         
         console.log(`[GVL Captured Text]: ${transcript}`);
+        
+        // --- DELETION PHRASE INTERCEPT ---
+        const normalizedClear = customClearPhrase.trim().toLowerCase();
+        if (normalizedClear && transcript.toLowerCase().includes(normalizedClear)) {
+          clearGeminiPrompt();
+          continue; 
+        }
+
         const shouldSend = transcriptHasTriggerPhrase(transcript);
         const finalTranscript = shouldSend ? stripTriggerPhrase(transcript) : transcript;
 
@@ -300,7 +313,6 @@ function createRecognition() {
   };
 
   recognition.onerror = (event) => {
-    // 'no-speech' is thrown right before Chrome kills the mic due to silence
     if (event.error === "no-speech") {
        console.log("[GVL] Silence detected by browser.");
     } else if (event.error === "not-allowed" || event.error === "audio-capture") {
@@ -311,21 +323,19 @@ function createRecognition() {
   recognition.onend = () => {
     isRecognizing = false;
     
-    // If user manually stopped it, or sent a prompt, stay dead.
     if (isStoppingRecognition || !isExpanded) {
       isStoppingRecognition = false;
       if (isExpanded) setWidgetState(false);
       return;
     }
 
-    // Watchdog: If mic died from silence, try to restart it up to 5 times.
     if (silenceRetries < MAX_SILENCE_RETRIES) {
       silenceRetries++;
       console.log(`[GVL] Mic timeout. Watchdog restarting (${silenceRetries}/${MAX_SILENCE_RETRIES})...`);
       startRecognition();
     } else {
       console.log("[GVL] Max silence retries reached. Shutting down mic.");
-      silenceRetries = 0; // Reset for next manual start
+      silenceRetries = 0; 
       setWidgetState(false);
     }
   };
@@ -401,12 +411,21 @@ function createWidget() {
         <button type="button" class="gvl-settings-toggle">⚙️</button>
       </div>
       <div class="gvl-settings-panel" aria-hidden="true">
-        <div style="display: flex; flex-direction: column; gap: 8px; padding: 4px;">
-          <label for="gvl-phrase-input" style="font-size: 13px; opacity: 0.85; font-family: inherit;">Custom Trigger Phrase</label>
-          <div style="display: flex; gap: 6px;">
-            <input id="gvl-phrase-input" type="text" class="gvl-settings-input" placeholder="e.g. over to you" value="${customTriggerPhrase}" style="flex-grow: 1;" />
-            <button type="button" class="gvl-settings-save">Save</button>
+        <div style="display: flex; flex-direction: column; gap: 12px; padding: 6px;">
+          
+          <!-- Trigger Phrase Setting -->
+          <div>
+            <label style="font-size: 12px; opacity: 0.85; font-family: inherit; margin-bottom: 4px; display: block;">Send Phrase</label>
+            <input type="text" class="gvl-trigger-input" placeholder="e.g. over to you" value="${customTriggerPhrase}" style="width: 100%; padding: 4px; box-sizing: border-box;" />
           </div>
+
+          <!-- Clear Phrase Setting -->
+          <div>
+            <label style="font-size: 12px; opacity: 0.85; font-family: inherit; margin-bottom: 4px; display: block;">Deletion Phrase</label>
+            <input type="text" class="gvl-clear-input" placeholder="e.g. scratch that" value="${customClearPhrase}" style="width: 100%; padding: 4px; box-sizing: border-box;" />
+          </div>
+
+          <button type="button" class="gvl-settings-save" style="margin-top: 4px;">Save Settings</button>
         </div>
       </div>
     </div>
@@ -431,14 +450,23 @@ function createWidget() {
   widget.querySelector(".gvl-settings-toggle")?.addEventListener("click", () => setSettingsPanelState(!isSettingsOpen));
 
   widget.querySelector(".gvl-settings-save")?.addEventListener("click", () => {
-    const input = widget.querySelector(".gvl-settings-input");
-    customTriggerPhrase = input?.value?.trim() || "over to you";
-    if (input) input.value = customTriggerPhrase;
+    const triggerInput = widget.querySelector(".gvl-trigger-input");
+    const clearInput = widget.querySelector(".gvl-clear-input");
+    
+    customTriggerPhrase = triggerInput?.value?.trim() || "over to you";
+    customClearPhrase = clearInput?.value?.trim() || "scratch that";
+    
+    if (triggerInput) triggerInput.value = customTriggerPhrase;
+    if (clearInput) clearInput.value = customClearPhrase;
+    
     if (chrome?.storage?.sync) {
-      chrome.storage.sync.set({ gvlTriggerPhrase: customTriggerPhrase }, () => {
+      chrome.storage.sync.set({ 
+        gvlTriggerPhrase: customTriggerPhrase,
+        gvlClearPhrase: customClearPhrase
+      }, () => {
         const btn = widget.querySelector(".gvl-settings-save");
         btn.textContent = "Saved!";
-        window.setTimeout(() => { btn.textContent = "Save"; }, 1200);
+        window.setTimeout(() => { btn.textContent = "Save Settings"; }, 1200);
       });
     }
   });
@@ -458,4 +486,4 @@ if (document.readyState === "loading") {
 } else {
   mountWidget();
 }
-loadCustomTriggerPhrase();
+loadSettings();
