@@ -6,6 +6,7 @@ const GEMINI_MORE_OPTIONS_SELECTOR = 'button[data-test-id="more-menu-button"]';
 const GEMINI_TTS_BUTTON_SELECTOR = 'button[data-test-id="tts-button"]';
 
 let isExpanded = false;
+let customTriggerPhrase = "over to you";
 const SpeechRecognitionCtor = window.webkitSpeechRecognition;
 const isSpeechRecognitionSupported =
   typeof SpeechRecognitionCtor === "function";
@@ -18,9 +19,71 @@ let generationObserver = null;
 let isAwaitingGeminiResponse = false;
 let sawGenerationStopIcon = false;
 let isTriggeringTts = false;
+let isSettingsOpen = false;
 
 function getSecondaryActionButton() {
   return document.querySelector(`#${WIDGET_ID} .gvl-stop`);
+}
+
+function getSettingsPanel() {
+  return document.querySelector(`#${WIDGET_ID} .gvl-settings-panel`);
+}
+
+function getSettingsInput() {
+  return document.querySelector(`#${WIDGET_ID} .gvl-settings-input`);
+}
+
+function getSettingsSaveButton() {
+  return document.querySelector(`#${WIDGET_ID} .gvl-settings-save`);
+}
+
+function updateSettingsInputValue() {
+  const settingsInput = getSettingsInput();
+
+  if (settingsInput) {
+    settingsInput.value = customTriggerPhrase;
+  }
+}
+
+function setSettingsPanelState(open) {
+  isSettingsOpen = open;
+
+  const widget = document.getElementById(WIDGET_ID);
+  const settingsPanel = getSettingsPanel();
+
+  if (!widget || !settingsPanel) {
+    return;
+  }
+
+  widget.classList.toggle("gvl-settings-open", isSettingsOpen);
+  settingsPanel.setAttribute("aria-hidden", String(!isSettingsOpen));
+
+  if (isSettingsOpen) {
+    updateSettingsInputValue();
+    const settingsInput = getSettingsInput();
+    settingsInput?.focus();
+    settingsInput?.select();
+  }
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function loadCustomTriggerPhrase() {
+  if (!chrome?.storage?.sync) {
+    return;
+  }
+
+  chrome.storage.sync.get(["gvlTriggerPhrase"], (result) => {
+    const savedPhrase = result?.gvlTriggerPhrase;
+
+    if (typeof savedPhrase === "string" && savedPhrase.trim()) {
+      customTriggerPhrase = savedPhrase.trim();
+      updateSettingsInputValue();
+      console.log("[Gemini Voice Loop] Loaded saved trigger phrase");
+    }
+  });
 }
 
 function setSecondaryButtonMode(mode) {
@@ -261,11 +324,24 @@ function injectTranscriptIntoPrompt(transcript) {
 }
 
 function transcriptHasTriggerPhrase(transcript) {
-  return transcript.toLowerCase().includes("over to you");
+  const normalizedPhrase = customTriggerPhrase.trim().toLowerCase();
+
+  if (!normalizedPhrase) {
+    return false;
+  }
+
+  return transcript.toLowerCase().includes(normalizedPhrase);
 }
 
 function stripTriggerPhrase(transcript) {
-  return transcript.replace(/over to you/gi, "").replace(/\s+/g, " ").trim();
+  const normalizedPhrase = customTriggerPhrase.trim();
+
+  if (!normalizedPhrase) {
+    return transcript.trim();
+  }
+
+  const triggerRegex = new RegExp(escapeRegExp(normalizedPhrase), "gi");
+  return transcript.replace(triggerRegex, "").replace(/\s+/g, " ").trim();
 }
 
 function sendGeminiPrompt() {
@@ -437,6 +513,10 @@ function setWidgetState(expanded) {
     panel.setAttribute("aria-hidden", String(!isExpanded));
   }
 
+  if (!isExpanded) {
+    setSettingsPanelState(false);
+  }
+
   console.log(
     `[Gemini Voice Loop] Widget ${isExpanded ? "expanded" : "collapsed"}`
   );
@@ -461,12 +541,31 @@ function createWidget() {
       </button>
       <div class="gvl-panel" aria-hidden="true">
         <button type="button" class="gvl-stop">🛑 Stop</button>
+        <button
+          type="button"
+          class="gvl-settings-toggle"
+          aria-label="Edit trigger phrase"
+        >
+          ⚙️
+        </button>
+      </div>
+      <div class="gvl-settings-panel" aria-hidden="true">
+        <input
+          type="text"
+          class="gvl-settings-input"
+          placeholder="Trigger phrase"
+          value="${customTriggerPhrase}"
+        />
+        <button type="button" class="gvl-settings-save">Save</button>
       </div>
     </div>
   `;
 
   const toggleButton = widget.querySelector(".gvl-toggle");
   const stopButton = widget.querySelector(".gvl-stop");
+  const settingsToggleButton = widget.querySelector(".gvl-settings-toggle");
+  const settingsInput = widget.querySelector(".gvl-settings-input");
+  const settingsSaveButton = widget.querySelector(".gvl-settings-save");
 
   toggleButton?.addEventListener("click", () => {
     if (isExpanded) {
@@ -495,9 +594,34 @@ function createWidget() {
     }
 
     console.log("[Gemini Voice Loop] Stop button clicked");
-    clearSilenceTimer();
     stopRecognition();
     setWidgetState(false);
+  });
+
+  settingsToggleButton?.addEventListener("click", () => {
+    setSettingsPanelState(!isSettingsOpen);
+  });
+
+  settingsSaveButton?.addEventListener("click", () => {
+    const nextValue = settingsInput?.value?.trim() || "over to you";
+    customTriggerPhrase = nextValue;
+
+    if (settingsInput) {
+      settingsInput.value = customTriggerPhrase;
+    }
+
+    if (chrome?.storage?.sync) {
+      chrome.storage.sync.set({ gvlTriggerPhrase: customTriggerPhrase }, () => {
+        const originalLabel = "Save";
+        settingsSaveButton.textContent = "Saved!";
+
+        window.setTimeout(() => {
+          settingsSaveButton.textContent = originalLabel;
+        }, 1200);
+      });
+    }
+
+    console.log("[Gemini Voice Loop] Trigger phrase saved:", customTriggerPhrase);
   });
 
   setSecondaryButtonMode("stop");
@@ -547,3 +671,5 @@ if (document.readyState === "loading") {
 } else {
   observePromptMount();
 }
+
+loadCustomTriggerPhrase();

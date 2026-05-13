@@ -4,7 +4,7 @@
   --gvl-border: rgba(255, 255, 255, 0.08);
   --gvl-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
   --gvl-text: #ffffff;
-  --gvl-panel-max: 112px;
+  --gvl-panel-max: 176px;
   box-sizing: border-box;
   position: fixed;
   right: 30px;
@@ -45,7 +45,9 @@
 }
 
 .gvl-toggle,
-.gvl-stop {
+.gvl-stop,
+.gvl-settings-toggle,
+.gvl-settings-save {
   border: 0;
   color: var(--gvl-text);
   cursor: pointer;
@@ -73,7 +75,10 @@
 }
 
 .gvl-toggle:focus-visible,
-.gvl-stop:focus-visible {
+.gvl-stop:focus-visible,
+.gvl-settings-toggle:focus-visible,
+.gvl-settings-save:focus-visible,
+.gvl-settings-input:focus-visible {
   outline: 2px solid rgba(138, 180, 248, 0.95);
   outline-offset: 2px;
 }
@@ -125,14 +130,69 @@
   background: #6a6f73;
 }
 
+.gvl-settings-toggle,
+.gvl-settings-save {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--gvl-surface-hover);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color 180ms ease,
+    transform 180ms ease;
+}
+
+.gvl-settings-toggle:hover,
+.gvl-settings-save:hover {
+  background: #6a6f73;
+}
+
+.gvl-settings-panel {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  min-width: 228px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--gvl-border);
+  border-radius: 16px;
+  background: var(--gvl-surface);
+  box-shadow: var(--gvl-shadow);
+}
+
+.gvl-widget.gvl-settings-open .gvl-settings-panel {
+  display: flex;
+}
+
+.gvl-settings-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--gvl-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--gvl-text);
+  font: inherit;
+}
+
+.gvl-settings-input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
 .gvl-toggle:active,
-.gvl-stop:active {
+.gvl-stop:active,
+.gvl-settings-toggle:active,
+.gvl-settings-save:active {
   transform: scale(0.97);
 }
 
 @media (max-width: 640px) {
   #gvl-widget {
-    --gvl-panel-max: 108px;
+    --gvl-panel-max: 164px;
     right: 20px;
     bottom: 20px;
   }
@@ -143,5 +203,9 @@
 
   .gvl-stop {
     padding: 0 10px;
+  }
+
+  .gvl-settings-panel {
+    min-width: 210px;
   }
 }

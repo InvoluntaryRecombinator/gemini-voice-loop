@@ -3,6 +3,9 @@
   "name": "Gemini Voice Loop",
   "version": "0.1.0",
   "description": "Injects a voice-loop UI into Google Gemini.",
+  "permissions": [
+    "storage"
+  ],
   "host_permissions": [
     "*://gemini.google.com/*"
   ],
