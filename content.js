@@ -258,6 +258,10 @@ function failsafeMicStart() {
   startRecognition();
 }
 
+// --- WATCHDOG VARIABLES ---
+let silenceRetries = 0;
+const MAX_SILENCE_RETRIES = 5;
+
 // --- SPEECH ENGINE ---
 function createRecognition() {
   if (!isSpeechRecognitionSupported) return null;
@@ -273,6 +277,9 @@ function createRecognition() {
 
       const transcript = event.results[i][0]?.transcript?.trim();
       if (transcript) {
+        // Reset the watchdog because we heard actual speech
+        silenceRetries = 0; 
+        
         console.log(`[GVL Captured Text]: ${transcript}`);
         const shouldSend = transcriptHasTriggerPhrase(transcript);
         const finalTranscript = shouldSend ? stripTriggerPhrase(transcript) : transcript;
@@ -293,14 +300,34 @@ function createRecognition() {
   };
 
   recognition.onerror = (event) => {
-    if (event.error === "not-allowed" || event.error === "audio-capture") setWidgetState(false);
+    // 'no-speech' is thrown right before Chrome kills the mic due to silence
+    if (event.error === "no-speech") {
+       console.log("[GVL] Silence detected by browser.");
+    } else if (event.error === "not-allowed" || event.error === "audio-capture") {
+       setWidgetState(false);
+    }
   };
 
   recognition.onend = () => {
-    const wasManualStop = isStoppingRecognition;
     isRecognizing = false;
-    isStoppingRecognition = false;
-    if (wasManualStop || isExpanded) setWidgetState(false);
+    
+    // If user manually stopped it, or sent a prompt, stay dead.
+    if (isStoppingRecognition || !isExpanded) {
+      isStoppingRecognition = false;
+      if (isExpanded) setWidgetState(false);
+      return;
+    }
+
+    // Watchdog: If mic died from silence, try to restart it up to 5 times.
+    if (silenceRetries < MAX_SILENCE_RETRIES) {
+      silenceRetries++;
+      console.log(`[GVL] Mic timeout. Watchdog restarting (${silenceRetries}/${MAX_SILENCE_RETRIES})...`);
+      startRecognition();
+    } else {
+      console.log("[GVL] Max silence retries reached. Shutting down mic.");
+      silenceRetries = 0; // Reset for next manual start
+      setWidgetState(false);
+    }
   };
 
   return recognition;
