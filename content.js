@@ -405,7 +405,7 @@ function createWidget() {
   widget.className = "gvl-widget gvl-collapsed";
   widget.innerHTML = `
     <div class="gvl-widget-shell">
-      <button type="button" class="gvl-toggle" aria-expanded="false"><span class="gvl-toggle-icon" aria-hidden="true">🎙️</span></button>
+      <button type="button" class="gvl-toggle" aria-expanded="false"><span class="gvl-toggle-icon" aria-hidden="true">♾️</span></button>
       <div class="gvl-panel" aria-hidden="true">
         <button type="button" class="gvl-stop">🛑 Stop</button>
         <button type="button" class="gvl-settings-toggle">⚙️</button>
