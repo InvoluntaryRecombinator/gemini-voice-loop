@@ -54,12 +54,15 @@ function setSettingsPanelState(open) {
 
 function loadSettings() {
   if (!chrome?.storage?.sync) return;
-  chrome.storage.sync.get(["gvlTriggerPhrase", "gvlClearPhrase"], (result) => {
+  chrome.storage.sync.get(["gvlTriggerPhrase", "gvlClearPhrase", "gvlInterruptPhrase"], (result) => {
     if (typeof result?.gvlTriggerPhrase === "string" && result.gvlTriggerPhrase.trim()) {
       customTriggerPhrase = result.gvlTriggerPhrase.trim();
     }
     if (typeof result?.gvlClearPhrase === "string" && result.gvlClearPhrase.trim()) {
       customClearPhrase = result.gvlClearPhrase.trim();
+    }
+    if (typeof result?.gvlInterruptPhrase === "string" && result.gvlInterruptPhrase.trim()) {
+      customInterruptPhrase = result.gvlInterruptPhrase.trim();
     }
     updateSettingsInputValues();
     console.log("[GVL] Loaded saved settings.");
@@ -67,17 +70,19 @@ function loadSettings() {
 }
 
 function setSecondaryButtonMode(mode) {
-  secondaryButtonMode = mode;
   const secondaryButton = getSecondaryActionButton();
   if (!secondaryButton) return;
 
-  if (mode === "restart") {
-    secondaryButton.textContent = "Restart Mic";
-    secondaryButton.setAttribute("aria-label", "Restart microphone");
-  } else {
-    secondaryButton.textContent = "🛑 Stop";
-    secondaryButton.setAttribute("aria-label", "Stop microphone");
-  }
+  // Application kill-switch
+  secondaryButton.textContent = "End Loop";
+  secondaryButton.setAttribute("aria-label", "Disable microphone loop");
+  
+  // Red styling for both modes to indicate critical action
+  secondaryButton.style.backgroundColor = "rgba(239, 68, 68, 0.15)"; 
+  secondaryButton.style.color = "#fc9696ff"; 
+  secondaryButton.style.border = "1px solid rgba(239, 68, 68, 0.2)"; 
+  secondaryButton.style.borderRadius = "12px"; 
+  secondaryButton.style.padding = "4px 12px";
 }
 
 // --- DOM INJECTION ---
@@ -418,7 +423,13 @@ function createWidget() {
   widget.className = "gvl-widget gvl-collapsed";
   widget.innerHTML = `
     <div class="gvl-widget-shell">
-      <button type="button" class="gvl-toggle" aria-expanded="false"><span class="gvl-toggle-icon" aria-hidden="true">♾️</span></button>
+      <button type="button" class="gvl-toggle" aria-expanded="false" style="display: flex; align-items: center; justify-content: center;">
+        <span class="gvl-toggle-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18.178 8c5.096 0 5.096 8 0 8-5.096 0-7.133-8-12.356-8-5.096 0-5.096 8 0 8 5.096 0 7.133-8 12.356-8z"></path>
+          </svg>
+        </span>
+      </button>
       <div class="gvl-panel" aria-hidden="true">
         <button type="button" class="gvl-stop">🛑 Stop</button>
         <button type="button" class="gvl-settings-toggle">⚙️</button>
@@ -436,6 +447,12 @@ function createWidget() {
           <div>
             <label style="font-size: 12px; opacity: 0.85; font-family: inherit; margin-bottom: 4px; display: block;">Deletion Phrase</label>
             <input type="text" class="gvl-clear-input" placeholder="e.g. scratch that" value="${customClearPhrase}" style="width: 100%; padding: 4px; box-sizing: border-box;" />
+          </div>
+
+          <!-- NEW: Interrupt Phrase Setting -->
+          <div>
+            <label style="font-size: 12px; opacity: 0.85; font-family: inherit; margin-bottom: 4px; display: block;">Interrupt Phrase (TTS)</label>
+            <input type="text" class="gvl-interrupt-input" placeholder="e.g. stop talking" value="${customInterruptPhrase}" style="width: 100%; padding: 4px; box-sizing: border-box;" />
           </div>
 
           <button type="button" class="gvl-settings-save" style="margin-top: 4px;">Save Settings</button>
@@ -465,17 +482,21 @@ function createWidget() {
   widget.querySelector(".gvl-settings-save")?.addEventListener("click", () => {
     const triggerInput = widget.querySelector(".gvl-trigger-input");
     const clearInput = widget.querySelector(".gvl-clear-input");
+    const interruptInput = widget.querySelector(".gvl-interrupt-input"); // Grab 3rd input
     
     customTriggerPhrase = triggerInput?.value?.trim() || "over to you";
     customClearPhrase = clearInput?.value?.trim() || "scratch that";
+    customInterruptPhrase = interruptInput?.value?.trim() || "stop talking"; // Save 3rd variable
     
     if (triggerInput) triggerInput.value = customTriggerPhrase;
     if (clearInput) clearInput.value = customClearPhrase;
+    if (interruptInput) interruptInput.value = customInterruptPhrase;
     
     if (chrome?.storage?.sync) {
       chrome.storage.sync.set({ 
         gvlTriggerPhrase: customTriggerPhrase,
-        gvlClearPhrase: customClearPhrase
+        gvlClearPhrase: customClearPhrase,
+        gvlInterruptPhrase: customInterruptPhrase // Push to storage
       }, () => {
         const btn = widget.querySelector(".gvl-settings-save");
         btn.textContent = "Saved!";
