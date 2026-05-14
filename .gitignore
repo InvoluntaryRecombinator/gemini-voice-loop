@@ -1,0 +1,10 @@
+# Local Project Notes
+CHANGES.md
+dom_targets.txt
+
+# OS and Editor Junk
+.DS_Store
+.DS_Store?
+._*
+.Trashes
+.vscode/

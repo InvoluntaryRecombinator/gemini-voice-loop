@@ -431,7 +431,7 @@ function createWidget() {
         </span>
       </button>
       <div class="gvl-panel" aria-hidden="true">
-        <button type="button" class="gvl-stop">🛑 Stop</button>
+        <button type="button" class="gvl-stop">End Loop</button>
         <button type="button" class="gvl-settings-toggle">⚙️</button>
       </div>
       <div class="gvl-settings-panel" aria-hidden="true">
