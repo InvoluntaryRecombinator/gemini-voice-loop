@@ -276,56 +276,66 @@ function failsafeMicStart() {
   startRecognition();
 }
 
-// --- SPEECH ENGINE ---
+/// --- SPEECH ENGINE ---
 function createRecognition() {
   if (!isSpeechRecognitionSupported) return null;
   if (recognition) return recognition;
 
   recognition = new SpeechRecognitionCtor();
   recognition.continuous = true;
-  recognition.interimResults = false;
+  // 1. THE SPEED FIX: Turn on live streaming (interim results)
+  recognition.interimResults = true; 
 
   recognition.onresult = (event) => {
     for (let i = event.resultIndex; i < event.results.length; i += 1) {
-      if (!event.results[i].isFinal) continue;
+      const result = event.results[i];
+      const transcript = result[0]?.transcript?.trim().toLowerCase();
 
-      const transcript = event.results[i][0]?.transcript?.trim().toLowerCase();
-      if (transcript) {
-        silenceRetries = 0;
-        console.log(`[GVL Captured Text]: ${transcript}`);
+      if (!transcript) continue;
 
-        // --- INTERRUPT LOGIC ---
-        // If we are currently waiting for or playing audio, look ONLY for the interrupt phrase
-        const isCurrentlySpeaking = document.querySelector(GEMINI_TTS_PAUSE_SELECTOR);
-        if (isCurrentlySpeaking && transcript.includes(customInterruptPhrase.toLowerCase())) {
-          console.log("[GVL] Interrupt phrase detected. Stopping playback.");
-          isCurrentlySpeaking.click(); // Click the native pause button
-          stopRecognition();
-          setTimeout(() => { setWidgetState(true); startRecognition(); }, 500);
-          return;
-        }
+      // 2. THE INSTANT INTERRUPT: Checks both live (interim) and final text
+      const isCurrentlySpeaking = document.querySelector(GEMINI_TTS_PAUSE_SELECTOR);
+      if (isCurrentlySpeaking && transcript.includes(customInterruptPhrase.toLowerCase())) {
+        console.log("[GVL] INSTANT Interrupt phrase detected. Stopping playback.");
+        isCurrentlySpeaking.click(); 
+        
+        isCurrentlySpeaking.blur(); 
+        const promptInput = document.querySelector(GEMINI_PROMPT_SELECTOR);
+        if (promptInput) promptInput.focus();
 
-        // --- NORMAL LOGIC (Only runs if not interrupted) ---
-        const normalizedClear = customClearPhrase.trim().toLowerCase();
-        if (normalizedClear && transcript.includes(normalizedClear)) {
-          clearGeminiPrompt();
-          continue; 
-        }
+        stopRecognition();
+        setTimeout(() => { setWidgetState(true); startRecognition(); }, 500);
+        return; // Kill the loop instantly
+      }
 
-        const shouldSend = transcriptHasTriggerPhrase(transcript);
-        const finalTranscript = shouldSend ? stripTriggerPhrase(transcript) : transcript;
+      // 3. THE SAFETY SHIELD: For all other commands, wait until the sentence is finished
+      if (!result.isFinal) continue;
 
-        if (!finalTranscript) {
-          if (shouldSend) { sendGeminiPrompt(); stopRecognition(); setWidgetState(false); }
-          continue;
-        }
+      silenceRetries = 0;
+      console.log(`[GVL Captured Text]: ${transcript}`);
 
-        const didInject = injectTranscriptIntoPrompt(finalTranscript);
-        if (didInject && shouldSend) {
+      // --- NORMAL LOGIC ---
+      const normalizedClear = customClearPhrase.trim().toLowerCase();
+      if (normalizedClear && transcript.includes(normalizedClear)) {
+        clearGeminiPrompt();
+        continue; 
+      }
+
+      const shouldSend = transcriptHasTriggerPhrase(transcript);
+      const finalTranscript = shouldSend ? stripTriggerPhrase(transcript) : transcript;
+
+      if (!finalTranscript) {
+        if (shouldSend) { sendGeminiPrompt(); stopRecognition(); setWidgetState(false); }
+        continue;
+      }
+
+      const didInject = injectTranscriptIntoPrompt(finalTranscript);
+      if (didInject && shouldSend) {
+        stopRecognition();
+        setWidgetState(false);
+        setTimeout(() => {
           sendGeminiPrompt();
-          stopRecognition();
-          setWidgetState(false);
-        }
+        }, 400);
       }
     }
   };
@@ -359,7 +369,7 @@ function createRecognition() {
   };
 
   return recognition;
-}
+}s
 
 function startRecognition() {
   const recognitionInstance = createRecognition();
