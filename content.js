@@ -311,18 +311,22 @@ function createRecognition() {
       // 3. THE SAFETY SHIELD: For all other commands, wait until the sentence is finished
       if (!result.isFinal) continue;
 
+      // 4. THE GHOST KILLER: Strip the interrupt phrase out of the final mic flush
+      let safeTranscript = transcript.replace(new RegExp(escapeRegExp(customInterruptPhrase), "gi"), "").trim();
+      if (!safeTranscript) continue; // If it was ONLY the interrupt phrase, abort!
+
       silenceRetries = 0;
-      console.log(`[GVL Captured Text]: ${transcript}`);
+      console.log(`[GVL Captured Text]: ${safeTranscript}`);
 
       // --- NORMAL LOGIC ---
       const normalizedClear = customClearPhrase.trim().toLowerCase();
-      if (normalizedClear && transcript.includes(normalizedClear)) {
+      if (normalizedClear && safeTranscript.includes(normalizedClear)) {
         clearGeminiPrompt();
         continue; 
       }
 
-      const shouldSend = transcriptHasTriggerPhrase(transcript);
-      const finalTranscript = shouldSend ? stripTriggerPhrase(transcript) : transcript;
+      const shouldSend = transcriptHasTriggerPhrase(safeTranscript);
+      const finalTranscript = shouldSend ? stripTriggerPhrase(safeTranscript) : safeTranscript;
 
       if (!finalTranscript) {
         if (shouldSend) { sendGeminiPrompt(); stopRecognition(); setWidgetState(false); }
@@ -369,7 +373,7 @@ function createRecognition() {
   };
 
   return recognition;
-}s
+}
 
 function startRecognition() {
   const recognitionInstance = createRecognition();
